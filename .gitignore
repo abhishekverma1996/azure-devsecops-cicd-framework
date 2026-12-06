@@ -1,0 +1,27 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+crash.log
+
+# tfvars (pipeline consumes environments/<env>.tfvars from the infra repo)
+*.tfvars
+!environments/*.tfvars
+
+# CLI/linters
+.tflint.d/
+checkov.sarif
+.tfsec/
+
+# drift reports
+drift-report.md
+email-body.md
+plan.log
+
+# OS/editor
+.DS_Store
+*.swp
+.idea/
+.vscode/
