@@ -1,0 +1,54 @@
+name: Cost Estimation
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '**.tf'
+      - 'modules/**'
+      - '.github/workflows/cost-estimation.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  cost:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: Plan JSON
+        run: terraform plan -no-color -input=false -out=tfplan && terraform show -json tfplan > plan.json
+
+      - name: Estimate cost
+        id: cost
+        run: |
+          output=$(python3 scripts/cost-estimate.py plan.json)
+          echo "::set-output name=summary::$output"
+          echo "$output"
+
+      - name: Comment PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const body = `## Cost Estimate\n\n${process.env.COST_SUMMARY || 'see run log'}\n`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
+        env:
+          COST_SUMMARY: ${{ steps.cost.outputs.summary }}

@@ -1,103 +1,91 @@
-# terraform-drift-pipeline
+# azure-devsecops-cicd-framework
 
-> **Terraform drift detection & alerting pipeline** — a reusable CI/CD
-> workflow that compares the remote Terraform state against live Azure
-> infrastructure and **emails the ops team** when drift is detected.
+> **Reusable DevSecOps CI/CD framework for Terraform on Azure.** Multi-stage
+> pipeline gates that every infrastructure change should pass: **validate →
+> security-scan → cost-estimation → gated-apply → drift-detection** — as
+> reusable GitHub Actions workflows and helper scripts.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![Terraform](https://img.shields.io/badge/terraform-1.9+-844FBA?logo=terraform&logoColor=white)](https://www.terraform.io/)
+[![Azure](https://img.shields.io/badge/azure-azurerm_4.x-0078D4?logo=microsoftazure&logoColor=white)](https://registry.terraform.io/providers/hashicorp/azurerm/latest)
 
-## What is drift?
+## Stages
 
-When infrastructure is changed **outside Terraform** (e.g. someone edits a
-resource in the Azure portal, or a manual script tweaks a firewall rule), the
-live cloud diverges from the state Terraform thinks exists. The next
-`terraform plan` then shows changes nobody asked for — and an unguarded
-`apply` could clobber the manual fix. This is **configuration drift**.
-
-## What this pipeline does
-
-| Aspect | Behaviour |
-|---|---|
-| Trigger | Daily `06:00 UTC` (cron) + manual `workflow_dispatch` |
-| Matrix | Checks `dev`, `staging`, `prod` independently |
-| Detection | `terraform plan -detailed-exitcode` — `0` = in sync, `2` = drift |
-| Report | Summarises add/change/delete with a diff of affected resources |
-| Alert | Sends an email (SMTP) with the drift summary attached |
-
-This repo is **a pipeline, not an infra repo** — it points at any Terraform
-root module via `workflow_dispatch` (or your own default) and the same backend
-keys you already use.
-
-## How it works
-
+```mermaid
+flowchart LR
+    PR[Pull Request] --> V[1. validate]
+    V --> S[2. security-scan]
+    S --> C[3. cost-estimation]
+    C --> P[plan comment]
+    P --> M[Merge to main]
+    M --> A[4. gated-apply]
+    A --> D[5. drift-detection daily]
 ```
-GitHub Actions (cron / manual)
-   │  OIDC login to Azure (no secrets in repo)
-   ▼
-terraform init (remote state, per-env key)
-   ▼
-terraform plan -detailed-exitcode -var-file=environments/<env>.tfvars
-   │
-   ├─ exit 0 → in sync → no email, done
-   ├─ exit 1 → plan errored → check logs
-   └─ exit 2 → DRIFT → generate summary → send SMTP email
-```
+
+| Stage | Gate | What it does |
+|---|---|---|
+| 1. validate | `workflows/validate.yml` | `terraform fmt -check` + `terraform validate` |
+| 2. security-scan | `workflows/security-scan.yml` | `tflint` + `checkov` (SARIF → Code scanning) |
+| 3. cost-estimation | `workflows/cost-estimation.yml` | `terraform plan -json` → `scripts/cost-estimate.py` → PR comment with estimated monthly delta |
+| 4. gated-apply | `workflows/apply.yml` | environment-protected `terraform apply` (dev/staging/prod) |
+| 5. drift-detection | `workflows/drift-detect.yml` | daily cron compares state vs live, emails on drift |
 
 ## Files
 
 ```
 .
 ├── .github/workflows/
-│   └── drift-detect.yml      # the pipeline (matrix, drift, email)
+│   ├── validate.yml            # PR: fmt + validate
+│   ├── security-scan.yml       # PR: tflint + checkov → SARIF
+│   ├── cost-estimation.yml     # PR: plan + cost estimate comment
+│   ├── apply.yml               # manual: env-protected apply
+│   └── drift-detect.yml        # cron: drift → email
 ├── scripts/
-│   └── drift-check-local.sh  # same check without GitHub Actions
-├── README.md
-└── LICENSE
+│   ├── cost-estimate.py        # parse terraform plan JSON vs price table
+│   ├── security-scan.sh        # tflint + checkov wrapper
+│   └── validate.sh             # fmt + validate wrapper
+├── .gitignore
+├── LICENSE
+└── README.md
 ```
 
-## Setup (required secrets)
+## Cost estimation
 
-Add to **Settings → Secrets and variables → Actions**:
+`scripts/cost-estimate.py` reads `terraform show -json tfplan` and maps each
+resource count to a simple price table (in `scripts/cost-estimate.py`), then
+prints an estimated monthly delta:
 
 ```
-# Azure OIDC (same as your other Terraform repos)
-AZURE_CLIENT_ID
-AZURE_TENANT_ID
-AZURE_SUBSCRIPTION_ID
-TF_STATE_STORAGE_ACCOUNT
-TF_STATE_CONTAINER
-TF_STATE_ACCESS_KEY
-
-# SMTP email
-SMTP_HOST          e.g. smtp.gmail.com
-SMTP_PORT          e.g. 587
-SMTP_USERNAME      your smtp user
-SMTP_PASSWORD      your smtp app password
-MAIL_TO            ops@example.com
-MAIL_FROM          cicd@example.com
+$ terraform show -json tfplan | python3 scripts/cost-estimate.py
+estimated monthly delta: +$21.16
+  +1 azurerm_linux_virtual_machine (B2s)     $18.00
+  +1 azurerm_public_ip (Standard)              $2.16
+  +1 azurerm_network_interface                  $0.00
+  +1 azurerm_resource_group                      $0.00
+  +1 azurerm_virtual_network                     $1.00
 ```
 
-> The `backend` key and `environments/<env>.tfvars` path must match the infra
-> repo you point this at. Adjust in `drift-detect.yml` if your infra repo uses
-> a different layout.
+> Prices are illustrative placeholders — replace with your org's Azure price
+> list (or hook into Azure Retail Prices API).
 
-## Local alternative
+## Security scan
+
+`scripts/security-scan.sh` runs both gates, fails loudly on findings:
 
 ```bash
-# from the infra repo root, with TF_STATE_* exported:
-./scripts/drift-check-local.sh dev
+./scripts/security-scan.sh
+# -> tflint (best practices)
+# -> checkov (misconfiguration) -> SARIF output
 ```
 
-Writes `drift-report.md` and emails via SMTP env vars (or `mailx` if
-configured).
+## Quickstart
 
-## Extending (roadmap)
-
-- **Slack/Teams webhook** alongside email (same `if: exit_code == '2'` gate).
-- **Cooldown** — at most one email per env per week (avoid alert fatigue).
-- **Drift trend** — append per-run summaries to a tracked history file.
-- **Auto-reconciliation PR** — open a PR containing the drift diff for a human
-  to review and apply.
+```bash
+# 1. point workflows at your Terraform root (edit backend key + var-file paths in workflows/)
+# 2. add required secrets (Azure OIDC + TF_STATE_* + SMTP_* for drift email)
+# 3. open a PR → validate/security/cost run → merge → manual apply
+# 4. drift email runs daily
+```
 
 ## Author
 

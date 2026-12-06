@@ -6,19 +6,17 @@
 *.tfplan.*
 crash.log
 
-# tfvars (pipeline consumes environments/<env>.tfvars from the infra repo)
+# tfvars
 *.tfvars
 !environments/*.tfvars
 
-# CLI/linters
-.tflint.d/
-checkov.sarif
-.tfsec/
-
-# drift reports
+# reports
 drift-report.md
 email-body.md
 plan.log
+checkov.sarif
+.tflint.d/
+.tfsec/
 
 # OS/editor
 .DS_Store
