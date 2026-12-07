@@ -19,7 +19,7 @@ flowchart LR
     C --> P[plan comment]
     P --> M[Merge to main]
     M --> A[4. gated-apply]
-    A --> D[5. drift-detection daily]
+    A --> D[5. drift-detection hourly]
 ```
 
 | Stage | Gate | What it does |
@@ -28,7 +28,7 @@ flowchart LR
 | 2. security-scan | `workflows/security-scan.yml` | `tflint` + `checkov` (SARIF → Code scanning) |
 | 3. cost-estimation | `workflows/cost-estimation.yml` | `terraform plan -json` → `scripts/cost-estimate.py` → PR comment with estimated monthly delta |
 | 4. gated-apply | `workflows/apply.yml` | environment-protected `terraform apply` (dev/staging/prod) |
-| 5. drift-detection | `workflows/drift-detect.yml` | daily cron compares state vs live, emails on drift |
+| 5. drift-detection | `workflows/drift-detect.yml` | hourly cron compares state vs live, emails on drift |
 
 ## Files
 
@@ -84,7 +84,7 @@ estimated monthly delta: +$21.16
 # 1. point workflows at your Terraform root (edit backend key + var-file paths in workflows/)
 # 2. add required secrets (Azure OIDC + TF_STATE_* + SMTP_* for drift email)
 # 3. open a PR → validate/security/cost run → merge → manual apply
-# 4. drift email runs daily
+# 4. drift email runs hourly
 ```
 
 ## Author
